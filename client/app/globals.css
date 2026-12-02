@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #fdf7ec;
+    color: #2b1416;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #fdf7ec;
+    color: #2b1416;
+  }
+}
+
+.whatsapp-canvas {
+  background-color: #efe7dc;
+  background-image: radial-gradient(
+      rgba(110, 24, 38, 0.045) 1px,
+      transparent 1px
+    ),
+    radial-gradient(rgba(197, 147, 62, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 0 0, 12px 12px;
+}
+
+.temple-sidebar-bg {
+  background: linear-gradient(175deg, #5c1320 0%, #440c16 60%, #340810 100%);
+}
