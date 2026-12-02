@@ -1,8 +1,9 @@
 import fs from "fs";
 import path from "path";
 import mongoose from "mongoose";
-import { MongoMemoryReplSet } from "mongodb-memory-server";
+import type { MongoMemoryReplSet } from "mongodb-memory-server";
 import { env } from "../config/env";
+import { AppError } from "./errors";
 import { Booking } from "../models/Booking";
 import { Notification } from "../models/Notification";
 import { NotificationTemplate } from "../models/NotificationTemplate";
@@ -13,9 +14,36 @@ interface RuntimeState {
   startedAt: string;
 }
 
-let replSet: MongoMemoryReplSet | null = null;
-let ownsMemoryServer = false;
-let activeUri: string | null = null;
+export interface DatabaseConnectionInfo {
+  mode: "external" | "memory-replset" | "shared-memory-replset";
+  uri: string;
+}
+
+interface GlobalMongoCache {
+  promise: Promise<DatabaseConnectionInfo> | null;
+  info: DatabaseConnectionInfo | null;
+  replSet: MongoMemoryReplSet | null;
+  ownsMemoryServer: boolean;
+  collectionsEnsured: boolean;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __aaradhyaMongoCache: GlobalMongoCache | undefined;
+}
+
+function getCache(): GlobalMongoCache {
+  if (!globalThis.__aaradhyaMongoCache) {
+    globalThis.__aaradhyaMongoCache = {
+      promise: null,
+      info: null,
+      replSet: null,
+      ownsMemoryServer: false,
+      collectionsEnsured: false,
+    };
+  }
+  return globalThis.__aaradhyaMongoCache;
+}
 
 function getDbPath(): string {
   return path.join(env.DATA_DIR, "db");
@@ -86,6 +114,9 @@ async function tryConnectExisting(uri: string): Promise<boolean> {
 }
 
 async function ensureCollectionsAndIndexes(): Promise<void> {
+  const cache = getCache();
+  if (cache.collectionsEnsured) return;
+
   // Pre-creating collections guarantees multi-document MongoDB transactions
   // never fail due to implicit collection creation inside a session.
   await Promise.all([
@@ -98,54 +129,60 @@ async function ensureCollectionsAndIndexes(): Promise<void> {
     NotificationTemplate.createIndexes(),
     Notification.createIndexes(),
   ]);
+  cache.collectionsEnsured = true;
 }
 
-export interface DatabaseConnectionInfo {
-  mode: "external" | "memory-replset" | "shared-memory-replset";
-  uri: string;
-}
+async function establishConnection(): Promise<DatabaseConnectionInfo> {
+  const cache = getCache();
+  const isVercel = Boolean(process.env.VERCEL);
+  const isProduction = env.NODE_ENV === "production";
 
-export async function connectDatabase(): Promise<DatabaseConnectionInfo> {
-  if (mongoose.connection.readyState === 1 && activeUri) {
-    return {
-      mode: env.MONGODB_URI
-        ? "external"
-        : ownsMemoryServer
-          ? "memory-replset"
-          : "shared-memory-replset",
-      uri: activeUri,
-    };
-  }
-
-  // 1. External MongoDB URI if configured
+  // 1. External MongoDB URI (Atlas / managed replica set)
   if (env.MONGODB_URI) {
     await mongoose.connect(env.MONGODB_URI, {
       dbName: env.DB_NAME,
+      serverSelectionTimeoutMS: 10000,
     });
-    activeUri = env.MONGODB_URI;
-    ownsMemoryServer = false;
+    cache.ownsMemoryServer = false;
     await ensureCollectionsAndIndexes();
     console.info("[DB] Connected to external MongoDB via MONGODB_URI");
-    return { mode: "external", uri: activeUri };
+    const info: DatabaseConnectionInfo = {
+      mode: "external",
+      uri: "MONGODB_URI",
+    };
+    cache.info = info;
+    return info;
   }
 
-  // 2. Reuse an already-running local MongoMemoryReplSet (e.g. `npm run seed` while `npm run dev` is active)
+  // 2. Never boot MongoMemoryReplSet on Vercel or in production
+  if (isVercel || isProduction) {
+    throw new AppError(
+      "MONGODB_URI environment variable is required in production/Vercel deployments. MongoMemoryReplSet is only used for local development.",
+      500
+    );
+  }
+
+  // 3. Reuse an already-running local MongoMemoryReplSet (e.g., `npm run seed` while `npm run dev` is active)
   const runtime = readRuntimeState();
   if (runtime) {
     const reused = await tryConnectExisting(runtime.uri);
     if (reused) {
-      activeUri = runtime.uri;
-      ownsMemoryServer = false;
+      cache.ownsMemoryServer = false;
       await ensureCollectionsAndIndexes();
       console.info(
         `[DB] Connected to running local MongoMemoryReplSet (pid ${runtime.pid})`
       );
-      return { mode: "shared-memory-replset", uri: activeUri };
+      const info: DatabaseConnectionInfo = {
+        mode: "shared-memory-replset",
+        uri: runtime.uri,
+      };
+      cache.info = info;
+      return info;
     }
     removeRuntimeState();
   }
 
-  // 3. Start persistent MongoMemoryReplSet backed by ./.data/db
+  // 4. Local fallback: dynamically import mongodb-memory-server so Vercel never bundles it
   const dbPath = getDbPath();
   fs.mkdirSync(dbPath, { recursive: true });
 
@@ -153,7 +190,12 @@ export async function connectDatabase(): Promise<DatabaseConnectionInfo> {
     `[DB] Starting persistent MongoMemoryReplSet (WiredTiger) at ${dbPath} on port ${env.MONGO_MEMORY_PORT}...`
   );
 
-  replSet = await MongoMemoryReplSet.create({
+  const memoryServerModuleName = "mongodb-memory-server";
+  const memoryServerModule = (await import(
+    memoryServerModuleName
+  )) as typeof import("mongodb-memory-server");
+
+  const replSet = await memoryServerModule.MongoMemoryReplSet.create({
     replSet: {
       count: 1,
       name: "rs0",
@@ -176,28 +218,62 @@ export async function connectDatabase(): Promise<DatabaseConnectionInfo> {
     dbName: env.DB_NAME,
   });
 
-  activeUri = uri;
-  ownsMemoryServer = true;
+  cache.replSet = replSet;
+  cache.ownsMemoryServer = true;
   writeRuntimeState(uri);
   await ensureCollectionsAndIndexes();
 
   console.info(`[DB] MongoMemoryReplSet ready at ${uri}`);
-  return { mode: "memory-replset", uri };
+  const info: DatabaseConnectionInfo = { mode: "memory-replset", uri };
+  cache.info = info;
+  return info;
+}
+
+/**
+ * Lazily connects to MongoDB and caches the connection & in-flight promise
+ * on globalThis so warm Vercel serverless invocations reuse it without reconnecting.
+ */
+export async function connectDatabase(): Promise<DatabaseConnectionInfo> {
+  const cache = getCache();
+
+  if (mongoose.connection.readyState === 1 && cache.info) {
+    return cache.info;
+  }
+
+  if (!cache.promise) {
+    cache.promise = establishConnection().catch((error) => {
+      cache.promise = null;
+      cache.info = null;
+      throw error;
+    });
+  }
+
+  return cache.promise;
+}
+
+export function isDatabaseConnected(): boolean {
+  return mongoose.connection.readyState === 1;
 }
 
 export async function disconnectDatabase(): Promise<void> {
+  const cache = getCache();
+
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
   }
 
-  if (ownsMemoryServer && replSet) {
+  if (cache.ownsMemoryServer && cache.replSet) {
     // CRITICAL: doCleanup: false preserves ./.data/db across restarts!
-    await replSet.stop({ doCleanup: false });
-    replSet = null;
-    ownsMemoryServer = false;
+    await cache.replSet.stop({ doCleanup: false });
+    cache.replSet = null;
+    cache.ownsMemoryServer = false;
     removeRuntimeState();
-    console.info("[DB] Stopped local MongoMemoryReplSet (data persisted in ./.data)");
+    console.info(
+      "[DB] Stopped local MongoMemoryReplSet (data persisted in ./.data)"
+    );
   }
 
-  activeUri = null;
+  cache.promise = null;
+  cache.info = null;
+  cache.collectionsEnsured = false;
 }

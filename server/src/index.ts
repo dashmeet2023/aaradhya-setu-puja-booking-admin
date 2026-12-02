@@ -1,5 +1,5 @@
 import type { Server } from "http";
-import { createApp } from "./app";
+import app from "./app";
 import { env } from "./config/env";
 import { connectDatabase, disconnectDatabase } from "./lib/db";
 import { ensureInitialData } from "./services/seedService";
@@ -26,11 +26,10 @@ async function shutdown(signal: string): Promise<void> {
   }
 }
 
-async function start(): Promise<void> {
+async function startLocalServer(): Promise<void> {
   await connectDatabase();
   await ensureInitialData();
 
-  const app = createApp();
   server = app.listen(env.PORT, () => {
     console.info(
       `[Server] Aaradhya Setu API listening on http://localhost:${env.PORT}/api`
@@ -45,8 +44,13 @@ async function start(): Promise<void> {
   });
 }
 
-start().catch(async (error) => {
-  console.error("[Server] Failed to start:", error);
-  await disconnectDatabase().catch(() => undefined);
-  process.exit(1);
-});
+// Only bind a local port when NOT running as a Vercel serverless function
+if (!process.env.VERCEL && require.main === module) {
+  startLocalServer().catch(async (error) => {
+    console.error("[Server] Failed to start:", error);
+    await disconnectDatabase().catch(() => undefined);
+    process.exit(1);
+  });
+}
+
+export default app;

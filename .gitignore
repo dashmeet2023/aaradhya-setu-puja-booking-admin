@@ -7,6 +7,14 @@ client/.next/
 client/out/
 server/dist/
 
+# Vercel CLI
+.vercel/
+client/.vercel/
+server/.vercel/
+
+# Archives
+*.zip
+
 # Local MongoDB persistence
 .data/
 server/.data/

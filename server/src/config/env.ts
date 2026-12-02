@@ -1,10 +1,10 @@
 import path from "path";
 import dotenv from "dotenv";
 
-// Load .env from repo root or server folder if present
+// Load server/.env first (takes precedence), then repo root .env if present
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
-dotenv.config({ path: path.join(REPO_ROOT, ".env") });
 dotenv.config({ path: path.join(REPO_ROOT, "server", ".env") });
+dotenv.config({ path: path.join(REPO_ROOT, ".env") });
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
