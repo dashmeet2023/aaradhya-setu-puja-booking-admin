@@ -14,7 +14,7 @@ apiRouter.get(
   asyncHandler(async (_req, res) => {
     const connected = isDatabaseConnected();
     if (connected && mongoose.connection.db) {
-      await mongoose.connection.db.admin().ping();
+      await mongoose.connection.db.command({ ping: 1 });
     }
 
     res.status(connected ? 200 : 503).json({

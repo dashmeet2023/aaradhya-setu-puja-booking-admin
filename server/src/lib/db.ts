@@ -270,11 +270,14 @@ export async function connectDatabase(): Promise<DatabaseConnectionInfo> {
   }
 
   if (!cache.promise) {
-    cache.promise = establishConnection().catch((error) => {
-      cache.promise = null;
-      cache.info = null;
-      throw error;
-    });
+    cache.promise = establishConnection()
+      .catch((error) => {
+        cache.info = null;
+        throw error;
+      })
+      .finally(() => {
+        cache.promise = null;
+      });
   }
 
   return cache.promise;
