@@ -15,7 +15,11 @@ async function runSeed(): Promise<void> {
   }
 }
 
-runSeed().catch((error) => {
-  console.error("[Seed] Failed:", error);
-  process.exit(1);
-});
+runSeed()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((error) => {
+    console.error("[Seed] Failed:", error);
+    process.exit(1);
+  });

@@ -1,3 +1,4 @@
+import dns from "dns";
 import fs from "fs";
 import path from "path";
 import mongoose from "mongoose";
@@ -139,10 +140,38 @@ async function establishConnection(): Promise<DatabaseConnectionInfo> {
 
   // 1. External MongoDB URI (Atlas / managed replica set)
   if (env.MONGODB_URI) {
-    await mongoose.connect(env.MONGODB_URI, {
-      dbName: env.DB_NAME,
-      serverSelectionTimeoutMS: 10000,
-    });
+    try {
+      await mongoose.connect(env.MONGODB_URI, {
+        dbName: env.DB_NAME,
+        serverSelectionTimeoutMS: 10000,
+      });
+    } catch (error) {
+      const errCode =
+        typeof error === "object" && error !== null && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      const errSyscall =
+        typeof error === "object" && error !== null && "syscall" in error
+          ? String((error as { syscall?: unknown }).syscall)
+          : "";
+
+      if (
+        !isVercel &&
+        env.MONGODB_URI.startsWith("mongodb+srv://") &&
+        (errSyscall === "querySrv" || errCode === "ECONNREFUSED")
+      ) {
+        console.warn(
+          "[DB] Local DNS refused SRV lookup; retrying via 1.1.1.1 / 8.8.8.8..."
+        );
+        dns.setServers(["1.1.1.1", "8.8.8.8"]);
+        await mongoose.connect(env.MONGODB_URI, {
+          dbName: env.DB_NAME,
+          serverSelectionTimeoutMS: 10000,
+        });
+      } else {
+        throw error;
+      }
+    }
     cache.ownsMemoryServer = false;
     await ensureCollectionsAndIndexes();
     console.info("[DB] Connected to external MongoDB via MONGODB_URI");

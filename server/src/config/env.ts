@@ -18,7 +18,7 @@ export const env = {
   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN ?? "http://localhost:3000",
   MONGODB_URI: process.env.MONGODB_URI?.trim() || undefined,
   MONGO_MEMORY_PORT: parsePositiveInt(process.env.MONGO_MEMORY_PORT, 27019),
-  DB_NAME: process.env.MONGO_DB_NAME?.trim() || "aaradhya_setu",
+  DB_NAME: process.env.MONGO_DB_NAME?.trim() || "aaradhya-setu",
   DATA_DIR: process.env.DATA_DIR
     ? path.resolve(process.env.DATA_DIR)
     : path.join(REPO_ROOT, ".data"),
