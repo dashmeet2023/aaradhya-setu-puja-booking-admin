@@ -6,6 +6,16 @@ Built with **Next.js 14 (App Router, TypeScript, Tailwind CSS)** in `/client` an
 
 ---
 
+## 🔗 Live Demo
+
+- **Live Admin App:** https://aaradhya-setu-admin.vercel.app
+- **Live API Health:** https://aaradhya-setu-api.vercel.app/api/health
+- **GitHub Repository:** https://github.com/dashmeet2023/aaradhya-setu-puja-booking-admin
+
+![Aaradhya Setu Live Dashboard](screenshots/live-dashboard-desktop.png)
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -163,12 +173,33 @@ All endpoints live under `/api`. Errors return a consistent JSON shape:
 
 ---
 
+## Deployment
+
+This monorepo is deployed on **Vercel** as **two independent projects** connected to GitHub (`main` branch auto-deploys on push):
+
+| Vercel Project | Root Directory | Stack | Production URL | Required Env Vars |
+| :--- | :--- | :--- | :--- | :--- |
+| **`aaradhya-setu-api`** | `server` | Node.js + Express.js (TS) serverless function | `https://aaradhya-setu-api.vercel.app` | `MONGODB_URI`, `NODE_ENV=production`, `CLIENT_ORIGIN` |
+| **`aaradhya-setu-admin`** | `client` | Next.js 14 (App Router + Tailwind) | `https://aaradhya-setu-admin.vercel.app` | `NEXT_PUBLIC_API_URL` |
+
+### Production vs. Local Database Strategy
+- **Production (Vercel + MongoDB Atlas):** Connects to MongoDB Atlas (`MONGODB_URI`, AWS `AP_SOUTH_1` Mumbai M0 replica set, database `aaradhya-setu`). Atlas replica sets natively support multi-document ACID transactions, so the booking status + `statusHistory` + `Notification` transaction runs unchanged. If `MONGODB_URI` is missing when `process.env.VERCEL` or `NODE_ENV=production` is set, the API fails fast with a clear `500` error and never attempts to boot `MongoMemoryReplSet`.
+- **Local Development (`npm run dev`):** When `MONGODB_URI` is unset locally, `server/src/lib/db.ts` dynamically imports `mongodb-memory-server` (kept in `devDependencies` so Vercel never bundles it) and runs a persistent WiredTiger `MongoMemoryReplSet` inside `./.data/db`.
+
+### Serverless Connection Caching
+Because Vercel runs Express as a stateless serverless function (`server/api/index.ts` + `server/vercel.json` rewriting `/(.*)` → `/api`, with `app.listen()` skipped whenever `process.env.VERCEL` is set):
+- Express attaches a lightweight `/api` middleware that lazily calls `connectDatabase()` on the first request.
+- `server/src/lib/db.ts` caches both the active Mongoose connection metadata and the in-flight connection `Promise` on `globalThis.__aaradhyaMongoCache`, so warm serverless invocations reuse the existing connection with zero reconnect overhead and concurrent cold-start requests share a single connection handshake.
+- `GET /api/health` verifies the live Atlas connection via `db.admin().ping()` and returns `{ "status": "ok", "db": "connected" }`.
+
+---
+
 ## Screenshots
 
 | Desktop | Mobile |
 | :---: | :---: |
-| ![Dashboard Desktop](screenshots/dashboard-desktop.png) | ![Dashboard Mobile](screenshots/dashboard-mobile.png) |
-| ![Booking Drawer Desktop](screenshots/booking-drawer-desktop.png) | ![Dashboard Cards Mobile](screenshots/dashboard-cards-mobile.png) |
+| ![Live Dashboard Desktop](screenshots/live-dashboard-desktop.png) | ![Dashboard Mobile](screenshots/dashboard-mobile.png) |
+| ![Live Booking Drawer Desktop](screenshots/live-booking-drawer-desktop.png) | ![Dashboard Cards Mobile](screenshots/dashboard-cards-mobile.png) |
 | ![Booking Detail Desktop](screenshots/booking-detail-desktop.png) | ![Booking Detail Mobile](screenshots/booking-detail-mobile.png) |
 | ![Notifications Desktop](screenshots/notifications-desktop.png) | ![Notifications Mobile](screenshots/notifications-mobile.png) |
 | ![Templates Desktop](screenshots/templates-desktop.png) | ![Templates Mobile](screenshots/templates-mobile.png) |
